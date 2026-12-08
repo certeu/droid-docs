@@ -136,6 +136,44 @@ which no longer carries that telemetry. Remove it manually if it is no longer wa
 
     `droid` can only report a variant it still knows about. Deleting a pipeline group from the configuration entirely leaves `droid` with no name to look up. Remove the variant from every customer's `variants` list first, let a run report the leftovers, and only then drop the group.
 
+## Rules a variant cannot express
+
+A variant's telemetry is often poorer than the primary's: no `OriginalFileName`, no PE metadata such as `Company` or `Product`, no `CurrentDirectory`, only some hash algorithms. A rule relying on a missing field would convert to a query that silently matches nothing, so the variant's pipeline should refuse it with a pySigma failure transformation (`rule_failure` or `detection_item_failure`).
+
+Start the failure `message` with `Rule not compatible` to tell `droid` this is a known limitation of the telemetry, not a broken pipeline.
+
+```yaml title="splunk_process_creation_edr.yml" hl_lines="3"
+  - id: unsupported_field
+    type: detection_item_failure
+    message: "Rule not compatible: field not available in EDR telemetry"
+    field_name_conditions:
+      - type: include_fields
+        fields: [Image, CommandLine, ParentImage, User] # (1)!
+    field_name_cond_not: true
+```
+
+1.  Every field the EDR carries. Any other field fails the rule.
+
+`droid` then logs a warning naming the rule and the variant, and the run does not fail.
+
+```
+Rule not compatible: rules/proc_creation_win_susp.yml [edr] - Rule not compatible: field not available in EDR telemetry
+```
+
+The rule's other variants are converted and deployed as usual. This applies to `convert`, `search`, `export` and `integrity`, and to `convert --mssp`, where the warning carries the `[DEFAULT / variant]` or `[customer / variant]` label.
+
+???+ info
+
+    Only failures whose message **starts with** `Rule not compatible` are downgraded. A failure without the marker, and any other conversion error, still fails the run, so a genuinely broken pipeline keeps failing CI.
+
+???+ warning
+
+    A variant refused this way is skipped entirely: `export` neither updates nor removes it, and `integrity` does not check it. If that variant of the rule was already deployed before its pipeline started refusing it, the old query keeps running. Remove it manually when you add the failure to the pipeline.
+
+???+ tip
+
+    pySigma's `hashes_fields` transformation raises a different error when a rule only uses hash algorithms the EDR does not carry, and that error is not downgraded. Catch the case first with a marked failure placed before `hashes_fields` in the pipeline.
+
 ## Splunk
 
 Splunk has no MSSP concept. Customers are scoped inside the query itself, by the `index` and `splunk_server` conditions the pipeline injects. A variant is therefore **one saved search**, with every relevant customer index merged in its pipeline. The number of saved searches is `rules x variants`, independent of how many customers there are.
