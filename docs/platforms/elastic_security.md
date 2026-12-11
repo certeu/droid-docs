@@ -7,6 +7,7 @@
     * [x] Server log
     * [x] Email
     * [x] Webhook
+    * [x] Jira
 
 ### Index detection
 
@@ -443,6 +444,7 @@ Rule actions notify, or keep track, when a rule raises alerts. Each action runs 
 | `server_log` | `.server-log` | Basic           | Summary per run   |
 | `email`      | `.email`      | Gold            | Summary per run   |
 | `webhook`    | `.webhook`    | Gold            | Summary per run   |
+| `jira`       | `.jira`       | Gold            | Summary per run   |
 
 Declare each action under `[platforms.elastic.actions.<name>]`. A *global* action, the default, runs on every rule that does not select its own with the [custom field](#sigma-custom-fields) `elastic_actions`; set `global = false` to run it only on the rules that name it, see [Opt-in actions](#opt-in-actions).
 
@@ -556,7 +558,7 @@ A rule overriding anything else fails its export, naming the parameter, and noth
 
 | Parameter    | Mandatory | Default             | Description                                                                                       |
 | ------------ | --------- | ------------------- | ------------------------------------------------------------------------------------------------- |
-| type         | Yes       | N/A                 | `index`, `server_log`, `email` or `webhook`                                                       |
+| type         | Yes       | N/A                 | `index`, `server_log`, `email`, `webhook` or `jira`                                                       |
 | connector_id | Yes       | N/A                 | ID of the Kibana connector the action runs                                                        |
 | per_alert    | No        | Depends on the type | `true` runs the action for each alert, `false` once per rule run with a summary of its alerts      |
 | throttle     | No        | None                | Summary only: run at most once per period, e.g. `"1h"`, instead of on each rule run with alerts   |
@@ -692,6 +694,53 @@ POST kbn:/api/actions/connector/planet-express-dispatch
 ```
 
 In the body, `{{ }}` values are JSON escaped by Kibana and `{{{ }}}` are inserted raw, which is how the alerts go in as JSON objects.
+
+#### Jira
+
+Creates an issue in Jira for each action execution. Create a [Jira connector](https://www.elastic.co/docs/reference/kibana/connectors-kibana/jira-action-type) (`.jira`) beforehand, in the same [Kibana space](#kibana-spaces) as the rules. The connector holds the Jira project and credentials, droid only needs its `connector_id`.
+
+| Parameter     | Mandatory | Default | Description |
+| ------------- | --------- | ------- | ----------- |
+| `summary`     | No | Rule severity and name | Non-empty string |
+| `description` | No | Alert or summary message | String |
+| `issue_type`  | No | None | Jira issue type ID, a non-empty string |
+| `priority`    | No | None | Jira priority name, a non-empty string |
+| `labels`      | No | [] | List of non-empty strings without whitespace |
+| `comments`    | No | [] | List of tables, each with a non-empty string `commentId` and `comment` |
+
+The default summary is `[{{context.rule.severity}}] {{context.rule.name}}`. The default description is the same as the [email](#email) message, adapted to the action frequency. Both can use the [action variables](#action-variables).
+
+```toml
+[platforms.elastic.actions.dispatch_jira]
+type = "jira"
+connector_id = "planet-express-jira"
+global = false
+per_alert = false
+throttle = "1h"
+summary = "[{{context.rule.severity}}] {{context.rule.name}}"
+description = "{{context.rule.description}}"
+issue_type = "10001"
+priority = "High"
+labels = ["soc", "droid"]
+```
+
+```
+POST kbn:/api/actions/connector/planet-express-jira
+{
+  "name": "Planet Express Jira",
+  "connector_type_id": ".jira",
+  "config": {"apiUrl": "https://jira.planet-express.local", "projectKey": "SOC"},
+  "secrets": {"email": "droid@planet-express.local", "apiToken": "..."}
+}
+```
+
+Use an issue type ID and a priority name valid in the Jira project. To add a comment, set e.g. `comments = [{ commentId = "1", comment = "Review the alerts in Kibana." }]`.
+
+The example above is [opt-in](#opt-in-actions) and runs at most once per hour. The usual [rule-level overrides](#overrides-per-rule) apply.
+
+???+ warning
+
+    By default, a single Jira issue is created per summary of alerts, not per alert. Each subsequent action execution creates a new issue rather than updating an existing one. Throttling does not deduplicate issues across runs. Jira projects requiring custom fields may reject issue creation.
 
 #### Action variables
 
